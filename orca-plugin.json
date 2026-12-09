@@ -1,0 +1,38 @@
+{
+  "manifestVersion": 2,
+  "id": "worktree-review",
+  "name": "Worktree Review",
+  "version": "0.2.0",
+  "description": "Review Git worktrees, Orca activity and test receipts. Export a read-only cleanup plan.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.301"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "worktree-review",
+        "title": "Worktree Review",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ],
+  "publisher": "javiersanzg",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Worktree Review cover with an illustrative inventory showing Candidate, Review and Hold states for example worktrees."
+  }
+}

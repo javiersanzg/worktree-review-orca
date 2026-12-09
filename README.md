@@ -1,0 +1,48 @@
+# Worktree Review
+
+See what needs attention before you close a Git worktree in Orca. Inspect local Git state, Orca activity and recorded checks in the same sidebar.
+
+![Worktree Review illustrated cover](assets/cover.png)
+
+## Install
+
+In Orca 1.4.301 or newer, open **Settings → Plugins** and search for **Worktree Review** by **javiersanzg**. You can also install from the public repository:
+
+```sh
+orca plugin install javiersanzg/worktree-review-orca
+```
+
+Open a local Git workspace, then open the **Worktree Review** sidebar. Use **Refresh** when the repository or its sessions change.
+
+## Review and prepare a cleanup plan
+
+- **Hold** flags local changes, a Git operation, ignored artifacts or activity that needs checking.
+- **Review** flags an unproven integration or missing, stale or incomplete test evidence.
+- **Candidate** means the last scan found a clean, integrated checkout, explicit inactivity in Orca and a matching test receipt.
+- **Protected** covers the primary checkout and the base branch.
+
+The **Cleanup plan** lists candidates and lets you save a Markdown review for your team's cleanup process. The panel leaves worktrees and branches in place. Re-check the current state and confirm the owner has released a checkout before removing it.
+
+### Record a test
+
+From a clean worktree, use the recorder bundled with the source checkout:
+
+```sh
+node /path/to/worktree-review-orca/verify.mjs -- python -m unittest
+```
+
+Paste the JSON into **Import test receipt**. The executable runs at the worktree root and prints its output to stderr. The receipt includes its exit code and the Git commit it checked. It is local evidence supplied by the user. Changes to HEAD or to the Git-visible worktree invalidate the recorded pass.
+
+## Data and scope
+
+The worker reads local Git and Orca inventory. Receipts stay in Orca's plugin storage. Export is an explicit action and contains repository identifiers such as the branch and commit. There is no service, API key, agent requirement or telemetry.
+
+The comparison uses the locally available default branch from origin, then origin/main, then local main. Override it with an explicit branch ref, such as `refs/remotes/origin/release`, in the Git config key `worktree-review.base`. The plugin does not fetch or query GitHub. It covers local worktrees and treats Orca activity it cannot establish as unverified. External processes and the semantic quality of test coverage require review by the checkout owner.
+
+## Development
+
+```sh
+orca plugin validate .
+orca plugin test .
+orca plugin check .
+```
