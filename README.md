@@ -33,6 +33,18 @@ node /path/to/worktree-review-orca/verify.mjs -- python -m unittest
 
 Paste the JSON into **Import test receipt**. The executable runs at the worktree root and prints its output to stderr. The receipt includes its exit code and the Git commit it checked. It is local evidence supplied by the user. Changes to HEAD or to the Git-visible worktree invalidate the recorded pass.
 
+## Automate the preflight
+
+Enable **Refresh on Orca workspace changes** under **Automation** to re-scan while the panel is visible when the focused workspace or its terminal list changes. Use **Refresh** after Git-only changes, such as commits made outside Orca.
+
+In **Cleanup plan**, choose **Export JSON** to save a plan with the base commit and candidate commits, without local paths. Run the preflight from the repository with Node.js:
+
+```sh
+node /path/to/worktree-review-orca/check-plan.mjs worktree-cleanup-plan.json
+```
+
+The preflight prints JSON to stdout and exits nonzero when the plan is more than 15 minutes old, a candidate cannot be identified uniquely, or Git can no longer confirm its checkout is clean and integrated into the same base. It checks Git state only. Use the repository’s normal closure process to confirm Orca activity and owner approval immediately before any removal.
+
 ## Data and scope
 
 The worker reads local Git and Orca inventory. Receipts stay in Orca's plugin storage. Export is an explicit action and contains repository identifiers such as the branch and commit. There is no service, API key, agent requirement or telemetry.

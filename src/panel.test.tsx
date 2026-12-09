@@ -46,6 +46,40 @@ test('cleanup export lists candidates only and requests a Markdown save', async 
   assert.equal(saved.suggestedName, 'worktree-cleanup-plan.md')
   assert.match(saved.data, /Search filters/)
   assert.equal(saved.data.includes('Busy checkout'), false)
+  await view.press({ text: 'Export JSON' })
+  const json = host.callsOf('files.saveAs')[1] as { data: string; suggestedName: string }
+  assert.equal(json.suggestedName, 'worktree-cleanup-plan.json')
+  assert.deepEqual(JSON.parse(json.data).candidates, [{ branch: good.branch, head: good.head }])
+  assert.equal(json.data.includes(good.path), false)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('workspace changes mark the plan stale and opt-in refresh restores it', async () => {
+  let scans = 0
+  const host = mockHost({
+    requests: { 'review.scan': () => {
+      scans++
+      return {
+        rows: [row], base: 'refs/remotes/origin/main', baseHead: row.head,
+        scannedAt: new Date().toISOString(), message: '',
+      }
+    } },
+    results: { 'events.subscribe': { ok: true } },
+  })
+  const view = await mount(panel, { host })
+  const context = (workspaceId: string) => ({ context: { workspaceId, branch: row.branch, displayName: row.name, terminals: [] } })
+  await view.emit('workspace.changed', context('first'))
+  await view.emit('workspace.changed', context('second'))
+  assert.match(JSON.stringify(view.tree()), /Orca changed since this scan/)
+  assert.equal(scans, 1)
+  await view.toggle({ label: 'Automation' })
+  await view.toggle({ label: 'Refresh on Orca workspace changes' })
+  assert.equal(scans, 2)
+  await view.emit('workspace.changed', context('third'))
+  assert.equal(scans, 3)
+  assert.equal(JSON.stringify(view.tree()).includes('Orca changed since this scan'), false)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
