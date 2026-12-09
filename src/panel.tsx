@@ -140,11 +140,10 @@ export default function Panel() {
   const counts = order.slice(0, 3).map(key => ({ key, count: visible.filter(row => row.verdict === key).length }))
 
   return <Stack gap="md">
-    <Box background="card" border radius="md" padding="md" gap="md">
+    <Box background="card" border radius="md" padding="md" gap="sm">
       <Row justify="between" align="center" wrap>
         <Stack gap="xs">
           <Heading level={1}>Worktree Review</Heading>
-          <Text muted size="sm">Git, Orca activity and test evidence</Text>
         </Stack>
         <Button variant="outline" onPress={scan} disabled={isBusy}>{isBusy ? 'Scanning…' : 'Refresh'}</Button>
       </Row>
@@ -160,29 +159,31 @@ export default function Panel() {
     {!review && !isBusy && !error && <EmptyState title="Open a local Git worktree" description="Refresh to review the repository behind it." />}
     {review && rows.length > 0 && <Tabs label="Review view" value={read(tab)} onChange={value => set(tab, value)}>
       <Tab value="inventory" label="Worktrees">
-        <Stack gap="md">
-          <Box columns={3} gap="xs">
-            {counts.map(({ key, count }) => <Box key={key} background="muted" border radius="sm" padding="sm" gap="xs">
-              <Text weight="semibold" size="md">{count}</Text>
-              <Text tone={tones[key]} size="sm">{labels[key]}</Text>
-            </Box>)}
-          </Box>
+        {selected ? <Stack gap="sm">
+          <Button size="sm" variant="ghost" onPress={() => set(selection, '')}>Back to worktrees</Button>
+          <WorktreeDetails row={selected} review={review} disabled={isBusy} />
+        </Stack> : <Stack gap="md">
+          <Row gap="xs" wrap>
+            {counts.map(({ key, count }) => <Button key={key} size="sm"
+              variant={state === key ? 'solid' : 'outline'} tone={tones[key]}
+              onPress={() => { set(filter, state === key ? 'all' : key); set(page, 30) }}>
+              {count} {labels[key].toLowerCase()}
+            </Button>)}
+          </Row>
           <Input type="search" label="Find a worktree" labelHidden placeholder="Find a worktree or branch" value={read(query)}
             onChange={value => { set(query, value); set(page, 30) }} />
-          <Box columns={2} gap="sm">
-            <Select label="Scope" value={scopeFilter} options={[
-              { value: 'orca', label: 'In Orca' }, { value: 'all', label: 'All Git worktrees' },
-            ]} onChange={value => { set(scope, value); set(page, 30) }} />
-            <Select label="Decision" value={state} options={[{ value: 'all', label: 'Any status' }, ...order.map(key => ({
-              value: key, label: labels[key],
-            }))]} onChange={value => { set(filter, value); set(page, 30) }} />
-          </Box>
-          {selected && <WorktreeDetails row={selected} review={review} disabled={isBusy} />}
+          <Select label="Scope" value={scopeFilter} options={[
+            { value: 'orca', label: 'In Orca' }, { value: 'all', label: 'All Git worktrees' },
+          ]} onChange={value => { set(scope, value); set(page, 30) }} />
+          {state !== 'all' && <Row justify="between" align="center" wrap>
+            <Text muted size="sm">{matching.length} matching</Text>
+            <Link onPress={() => { set(filter, 'all'); set(page, 30) }}>Clear status</Link>
+          </Row>}
           {matching.length === 0 && <EmptyState title="No matching worktrees"
-            description="Change the scope, decision or search to see other results." />}
+            description="Change the scope, status or search to see other worktrees." />}
           <List label="Worktrees">
             {matching.slice(0, limit).map(row => <ListItem key={row.path} title={row.name}
-              description={row.blockers[0]} current={row.path === read(selection)} onPress={() => set(selection, row.path)}>
+              description={row.blockers[0]} onPress={() => set(selection, row.path)}>
               <Badge tone={tones[row.verdict]}>{labels[row.verdict]}</Badge>
             </ListItem>)}
           </List>
@@ -194,18 +195,22 @@ export default function Panel() {
               <Button disabled={isBusy || !read(receipt).trim()} onPress={importReceipt}>Import receipt</Button>
             </Stack>
           </Collapsible>
-        </Stack>
+        </Stack>}
       </Tab>
       <Tab value="cleanup" label="Cleanup plan">
         <Stack gap="md">
-          <Box background="card" border radius="md" padding="md" gap="sm">
-            <Heading level={2}>{candidates.length} {candidates.length === 1 ? 'candidate' : 'candidates'} to inspect</Heading>
+          {candidates.length > 0 ? <Box background="card" border radius="md" padding="md" gap="sm">
+            <Heading level={2}>{candidates.length === 1 ? '1 candidate to inspect' : candidates.length + ' candidates to inspect'}</Heading>
             <Text muted size="sm">Base · {review.base ?? 'Unavailable'}</Text>
-            <Text>Review candidates before removing their checkouts. Exporting this plan leaves Git and Orca as they are.</Text>
-            <Button disabled={isBusy || !candidates.length} onPress={() => savePlan(review)}>Save cleanup plan</Button>
-          </Box>
-          {candidates.length === 0 && <EmptyState title="Nothing to put in the plan"
-            description="Review the blockers in Worktrees. Only clean, integrated, tested worktrees with confirmed Orca inactivity qualify." />}
+            <Text>The plan records what passed the scan. Verify each checkout again before removing it.</Text>
+            <Button disabled={isBusy} onPress={() => savePlan(review)}>Save cleanup plan</Button>
+          </Box> : <Box background="card" border radius="md" padding="md" gap="sm">
+            <Heading level={2}>No cleanup candidates</Heading>
+            <Text>Worktrees with unresolved checks stay out of the plan.</Text>
+            <Button variant="outline" onPress={() => {
+              set(selection, ''); set(filter, 'all'); set(query, ''); set(tab, 'inventory')
+            }}>Review worktrees</Button>
+          </Box>}
           {candidates.length > 0 && <List label="Cleanup candidates">
             {candidates.map(row => <ListItem key={row.path} title={row.name} description={row.branch}
               onPress={() => { set(selection, row.path); set(tab, 'inventory') }}>
