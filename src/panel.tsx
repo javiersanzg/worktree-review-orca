@@ -1,8 +1,9 @@
 import { atom, Badge, Box, Button, Callout, Code, Collapsible, EmptyState, Heading, host, IconButton, Input,
   KeyValue, Link, List, ListItem, on, plugin, read, RelativeTime, Row, Select, set, Skeleton,
   Stack, Switch, Tab, Tabs, Text, Textarea, type PanelContext } from 'orca'
-import type { Review, RowData, Verdict } from './protocol'
+import type { Review, ReviewStatus, RowData, SuggestionLaunch, Verdict } from './protocol'
 import { evidence } from './review'
+import { agentLabel, agents, defaultAgent, defaultPrompt, promptMaxLength, resolveAgent, settingKeys } from './suggestions'
 
 const labels = { attention: 'Hold', review: 'Review', ready: 'Candidate', protected: 'Protected' }
 const tones = { attention: 'warning', review: 'accent', ready: 'success', protected: 'neutral' } as const
@@ -20,16 +21,27 @@ const busy = atom(false)
 const message = atom('')
 const notice = atom('')
 const tab = atom('inventory')
-const scope = atom('orca')
+const scope = atom('all')
 const filter = atom('all')
 const query = atom('')
 const page = atom(pageSize)
 const selection = atom('')
 const receipt = atom('')
-const autoRefresh = atom('auto-refresh', false, { persist: 'plugin' })
+// Shared with the worker through the plugin's own storage: the worker owns the schedule.
+const autoRefresh = atom('auto', false, { persist: 'storage' })
+const workerGeneration = atom(-1)
+const workerScanning = atom(false)
+// While the last scan failed, automatic mode waits for the worker's backoff: events do not rescan from here either.
+const scanFailed = atom(false)
 const revision = atom(0)
 const scannedRevision = atom(-1)
 const canAutoRefresh = atom<() => boolean>(() => false)
+const agentChoice = atom(defaultAgent)
+const savedPrompt = atom('')
+const promptDraft = atom(defaultPrompt)
+const suggesting = atom(false)
+const launchFailed = atom('')
+const lastLaunch = atom<SuggestionLaunch | null>('suggestions.last', null, { persist: 'storage' })
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -47,21 +59,50 @@ async function scan(): Promise<Review | null> {
   try {
     const next = await plugin.request('review.scan', undefined, { timeoutMs: 120000 })
     set(snapshot, next)
+    set(scanFailed, false)
     set(scannedRevision, started)
     if (read(selection) && !next.rows.some(row => row.path === read(selection))) set(selection, '')
     return next
   } catch (error) {
     set(snapshot, null)
     set(message, errorText(error))
+    set(scanFailed, true)
     return null
   } finally {
     set(busy, false)
-    if (read(autoRefresh) && read(revision) !== started && read(canAutoRefresh)()) void scan()
+    if (read(autoRefresh) && !read(scanFailed) && read(revision) !== started && read(canAutoRefresh)()) void scan()
   }
+}
+
+function applyStatus(status: ReviewStatus) {
+  set(workerGeneration, status.generation)
+  set(workerScanning, status.scanning)
+  set(scanFailed, Boolean(status.error))
+  if (!status.review) return
+  set(snapshot, status.review)
+  // A worker scan of the latest generation is as current as a Refresh from this panel.
+  if (status.review.generation === status.generation) set(scannedRevision, read(revision))
+  if (read(selection) && !status.review.rows.some(row => row.path === read(selection))) set(selection, '')
+}
+
+async function restore(ctx: PanelContext) {
+  try {
+    const status = await plugin.request('review.status')
+    applyStatus(status)
+    if (status.review) return
+  } catch { /* An older worker without status: scan as before. */ }
+  if (read(canAutoRefresh)()) void scan()
 }
 
 export function setup(ctx: PanelContext) {
   let contextKey: string | undefined
+  ctx.subscriptions.push(plugin.on('review.updated', applyStatus))
+  ctx.subscriptions.push(plugin.on('suggest.launched', launch => {
+    set(lastLaunch, launch)
+    // A press whose request gave up (a long scan) did start the agent: its error no longer applies.
+    if (read(launchFailed) === read(message)) set(message, '')
+    set(launchFailed, '')
+  }))
   set(canAutoRefresh, () => !ctx.signal.aborted && read(ctx.visible))
   ctx.subscriptions.push(on('workspace.changed', ({ context }) => {
     const next = JSON.stringify([context?.workspaceId, context?.branch,
@@ -73,9 +114,75 @@ export function setup(ctx: PanelContext) {
     if (next === contextKey) return
     contextKey = next
     set(revision, read(revision) + 1)
-    if (read(autoRefresh) && read(canAutoRefresh)()) void scan()
+    if (read(autoRefresh) && !read(scanFailed) && read(canAutoRefresh)()) void scan()
   }))
-  if (read(canAutoRefresh)()) void scan()
+  void restore(ctx)
+  void loadSettings()
+}
+
+/** The plugin's own settings: the same values Orca Settings shows under Worktree Review. */
+async function loadSettings() {
+  try {
+    const { settings } = await host.call('settings.get')
+    const prompt = typeof settings[settingKeys.prompt] === 'string' ? String(settings[settingKeys.prompt]).trim() : ''
+    // An unsaved draft survives a reload: only a draft equal to what was saved follows Orca Settings.
+    const editing = storedPrompt(read(promptDraft)) !== read(savedPrompt)
+    set(agentChoice, resolveAgent(settings[settingKeys.agent]))
+    set(savedPrompt, prompt)
+    if (!editing) set(promptDraft, prompt || defaultPrompt)
+  } catch (error) {
+    set(message, errorText(error))
+  }
+}
+
+/** The default prompt is stored as empty, so a later release's better default reaches people who never changed it. */
+function storedPrompt(draft: string) {
+  const text = draft.trim()
+  return text === defaultPrompt ? '' : text
+}
+
+/** The choice shows once Orca has saved it, so the Ask button always names the agent the worker will start. */
+async function chooseAgent(agent: string) {
+  const previous = read(agentChoice)
+  set(agentChoice, agent)
+  try {
+    await host.call('settings.set', { key: settingKeys.agent, value: agent })
+  } catch (error) {
+    set(agentChoice, previous)
+    set(message, errorText(error))
+  }
+}
+
+async function savePrompt(draft: string) {
+  const value = storedPrompt(draft)
+  await host.call('settings.set', { key: settingKeys.prompt, value })
+  set(savedPrompt, value)
+  set(promptDraft, value || defaultPrompt)
+}
+
+async function askForSuggestions() {
+  if (read(suggesting)) return
+  set(suggesting, true)
+  set(message, '')
+  try {
+    if (storedPrompt(read(promptDraft)) !== read(savedPrompt)) await savePrompt(read(promptDraft))
+    set(launchFailed, '')
+    set(lastLaunch, await plugin.request('suggest.launch', undefined, { timeoutMs: 120000 }))
+  } catch (error) {
+    set(message, errorText(error))
+    set(launchFailed, errorText(error))
+  } finally {
+    set(suggesting, false)
+  }
+}
+
+async function showAgent(launch: SuggestionLaunch) {
+  try {
+    const { focused } = await plugin.request('suggest.show', { terminalId: launch.terminalId })
+    if (!focused) set(message, 'Orca could not show that terminal. It may have been closed.')
+  } catch (error) {
+    set(message, errorText(error))
+  }
 }
 
 async function importReceipt() {
@@ -124,9 +231,14 @@ function reviewLines(review: Review, row: RowData) {
   ]
 }
 
+function behindWorker(review: Review) {
+  return review.generation !== undefined && read(workerGeneration) > review.generation
+}
+
 function savePlan(review: Review, format: 'markdown' | 'json') {
   const age = Date.now() - Date.parse(review.scannedAt)
-  if (read(scannedRevision) !== read(revision) || !Number.isFinite(age) || age < 0 || age > 5 * 60 * 1000) {
+  if (read(scannedRevision) !== read(revision) || behindWorker(review) || review.partial
+    || !Number.isFinite(age) || age < 0 || age > 5 * 60 * 1000) {
     set(message, 'Refresh the scan before saving the plan.')
     return
   }
@@ -251,10 +363,46 @@ function StatusList({ rows, limit }: { rows: RowData[]; limit: number }) {
   </Stack>
 }
 
+function Suggestions({ review, disabled }: { review: Review; disabled: boolean }) {
+  const agent = read(agentChoice)
+  const draft = read(promptDraft)
+  const unsaved = storedPrompt(draft) !== read(savedPrompt)
+  const usingDefault = storedPrompt(draft) === ''
+  const launch = read(lastLaunch)
+  const starting = read(suggesting)
+  return <Stack gap="md">
+    <Stack gap="xs">
+      <Heading level={2}>Ask an agent for suggestions</Heading>
+      <Text muted size="sm">{`${agentLabel(agent)} starts in your workspace with your prompt and a brief of this review (${plural(review.rows.length, 'worktree', 'worktrees')}), and suggests what to do with each one. Worktree Review itself never removes anything.`}</Text>
+    </Stack>
+    <Select label="Agent" value={agent} options={agents.map(item => ({ value: item.id, label: item.label }))}
+      onChange={value => { void chooseAgent(value) }} />
+    <Textarea label="Prompt" value={draft} rows={7} maxLength={promptMaxLength} onChange={value => set(promptDraft, value)} />
+    <Row gap="xs" wrap align="center">
+      <Button size="sm" variant="outline" disabled={!unsaved} onPress={() => { void savePrompt(draft).catch(error => set(message, errorText(error))) }}>Save prompt</Button>
+      <Button size="sm" variant="ghost" disabled={usingDefault} onPress={() => set(promptDraft, defaultPrompt)}>Reset to default</Button>
+      <Text muted size="xs">{usingDefault ? 'Default prompt: it only suggests and changes nothing.'
+        : unsaved ? 'Unsaved: asking saves it first.' : 'Your prompt. The review brief is added after it.'}</Text>
+    </Row>
+    <Row>
+      <Button variant="solid" icon="agent" disabled={disabled || starting} onPress={askForSuggestions}>
+        {starting ? 'Starting ' + agentLabel(agent) + '…' : 'Ask ' + agentLabel(agent)}
+      </Button>
+    </Row>
+    {launch && <Callout tone="success" title={`${agentLabel(launch.agent)} started in ${launch.workspaceName}`}>
+      <Stack gap="sm">
+        <Text size="sm">{`Sent the review of ${plural(launch.worktrees, 'worktree', 'worktrees')} with ${launch.defaultPrompt ? 'the default prompt' : 'your prompt'} · `}<RelativeTime at={Date.parse(launch.launchedAt)} /></Text>
+        <Row><Button size="sm" variant="outline" onPress={() => showAgent(launch)}>Show agent</Button></Row>
+      </Stack>
+    </Callout>}
+    <Text muted size="xs">The agent and the prompt are also in Orca Settings, under Worktree Review. The agent acts with its own permissions: the default prompt asks it only to suggest.</Text>
+  </Stack>
+}
+
 export default function Panel() {
   const review = read(snapshot)
-  const isBusy = read(busy)
-  const outdated = read(revision) !== read(scannedRevision)
+  const isBusy = read(busy) || read(workerScanning)
+  const outdated = read(revision) !== read(scannedRevision) || (review !== null && behindWorker(review))
   const error = read(message)
   const selected = review?.rows.find(row => row.path === read(selection))
   const state = read(filter)
@@ -312,7 +460,10 @@ export default function Panel() {
       description="Focus a worktree in Orca, then refresh to review every checkout of its repository." />}
     {review && rows.length === 0 && !review.message && <EmptyState icon="branch" title="No worktrees found"
       description="Git listed no checkouts for this repository. Refresh after adding one." />}
-    {review && rows.length > 0 && <Tabs label="Review view" value={read(tab)} onChange={value => set(tab, value)}>
+    {review && rows.length > 0 && <Tabs label="Review view" value={read(tab)} onChange={value => {
+      set(tab, value)
+      if (value === 'suggestions') void loadSettings()
+    }}>
       <Tab value="inventory" label="Worktrees">
         {selected ? <WorktreeDetails row={selected} review={review} disabled={isBusy || outdated} queue={matching} />
           : <Stack gap="md">
@@ -356,10 +507,13 @@ export default function Panel() {
                 </Box>
                 <Box grow minWidth={130}>
                   <Select label="Scope" value={scopeFilter} options={[
-                    { value: 'orca', label: 'In Orca · ' + inOrca.length }, { value: 'all', label: 'All Git · ' + rows.length },
+                    { value: 'all', label: 'All Git · ' + rows.length }, { value: 'orca', label: 'Only in Orca · ' + inOrca.length },
                   ]} onChange={value => { set(scope, value); set(page, pageSize) }} />
                 </Box>
               </Row>
+              {scopeFilter === 'all' && <Text muted size="xs">
+                {`${inOrca.length} open in Orca · ${rows.length - inOrca.length} only in Git`}
+              </Text>}
               {scopeFilter === 'orca' && hidden > 0 && <Row gap="xs" wrap align="center">
                 <Text muted size="xs">{plural(hidden, 'Git worktree', 'Git worktrees') + ' outside Orca hidden.'}</Text>
                 <Link onPress={() => { set(scope, 'all'); set(page, pageSize) }}>Show all</Link>
@@ -382,10 +536,11 @@ export default function Panel() {
             <Text muted size="sm">{`Base · ${review.base ?? 'Unavailable'} · scanned `}<RelativeTime at={Date.parse(review.scannedAt)} /></Text>
             <Text size="sm">The plan records what passed this scan. It removes nothing. Verify each checkout again before anyone removes it.</Text>
             <Row gap="xs" wrap>
-              <Button icon="download" disabled={isBusy || outdated} onPress={() => savePlan(review, 'markdown')}>Save cleanup plan</Button>
-              <Button variant="outline" disabled={isBusy || outdated} onPress={() => savePlan(review, 'json')}>Export JSON</Button>
+              <Button icon="download" disabled={isBusy || outdated || review.partial === true} onPress={() => savePlan(review, 'markdown')}>Save cleanup plan</Button>
+              <Button variant="outline" disabled={isBusy || outdated || review.partial === true} onPress={() => savePlan(review, 'json')}>Export JSON</Button>
             </Row>
             {outdated && <Text muted size="xs">Refresh the scan to enable export.</Text>}
+            {!outdated && review.partial && <Text muted size="xs">This scan was partial. Refresh before exporting.</Text>}
             <List label="Cleanup candidates">
               {candidates.map(row => <ListItem key={row.path} title={row.name} description={row.branch}
                 icon={icons.ready} onPress={() => inspect(row)} />)}
@@ -403,6 +558,9 @@ export default function Panel() {
           </Stack>}
         </Stack>
       </Tab>
+      <Tab value="suggestions" label="Suggestions">
+        <Suggestions review={review} disabled={isBusy} />
+      </Tab>
     </Tabs>}
     {review && rows.length > 0 && <Collapsible title="Import test receipt" description="Record a passing check for a clean worktree">
       <Stack gap="sm">
@@ -411,14 +569,14 @@ export default function Panel() {
         <Row><Button disabled={isBusy || outdated || !read(receipt).trim()} onPress={importReceipt}>Import receipt</Button></Row>
       </Stack>
     </Collapsible>}
-    <Collapsible title="Automation" description={read(autoRefresh) ? 'On · refreshes on Orca changes' : 'Off · refresh by hand'}>
+    <Collapsible title="Automation" description={read(autoRefresh) ? 'On · keeps the status bar current' : 'Off · refresh by hand'}>
       <Stack gap="sm">
-        <Switch label="Refresh on Orca workspace changes" checked={read(autoRefresh)}
+        <Switch label="Automatic mode" checked={read(autoRefresh)}
           onChange={value => {
             set(autoRefresh, value)
             if (value && outdated && !isBusy) void scan()
           }} />
-        <Text muted size="sm">Refreshes while this panel is visible when the focused workspace or its terminals change. Git-only changes still need Refresh.</Text>
+        <Text muted size="sm">While Orca is open, even with this panel closed: rescans after workspace changes, checks Orca activity every minute and Git every 5 minutes. The status bar shows the result. It only reads and never starts an agent; nothing is ever removed.</Text>
         <Text muted size="sm">Export JSON from Cleanup plan, then recheck Git read-only from a script:</Text>
         <Code block>node check-plan.mjs worktree-cleanup-plan.json</Code>
       </Stack>

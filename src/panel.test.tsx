@@ -75,12 +75,79 @@ test('workspace changes mark the plan stale and opt-in refresh restores it', asy
   assert.match(JSON.stringify(view.tree()), /Orca changed since this scan/)
   assert.equal(scans, 1)
   await view.toggle({ label: 'Automation' })
-  await view.toggle({ label: 'Refresh on Orca workspace changes' })
+  await view.toggle({ label: 'Automatic mode' })
   assert.equal(scans, 2)
   await view.emit('workspace.changed', context('third'))
   assert.equal(scans, 3)
   assert.equal(JSON.stringify(view.tree()).includes('Orca changed since this scan'), false)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('a remounted panel reuses the worker snapshot instead of scanning again', async () => {
+  let scans = 0
+  const fresh = { rows: [row], base: 'refs/remotes/origin/main', baseHead: row.head,
+    scannedAt: new Date().toISOString(), message: '', generation: 3 }
+  const host = mockHost({ requests: {
+    'review.status': () => ({ review: fresh, generation: 3, scanning: false, auto: true, error: '' }),
+    'review.scan': () => { scans++; return fresh },
+  } })
+  const view = await mount(panel, { host })
+  assert.match(JSON.stringify(view.tree()), /Checkout flow/)
+  assert.equal(scans, 0)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('exports are refused for a snapshot older than the latest event or a partial scan', async () => {
+  const good: RowData = { ...row, verdict: 'ready', blockers: ['Integrated, idle in Orca and tested'] }
+  const review = (extra: object) => ({ rows: [good], base: 'refs/remotes/origin/main', baseHead: row.head,
+    scannedAt: new Date().toISOString(), message: '', ...extra })
+  for (const [status, label] of [
+    [{ review: review({ generation: 3 }), generation: 5 }, 'older generation'],
+    [{ review: review({ generation: 5, partial: true }), generation: 5 }, 'partial scan'],
+  ] as const) {
+    const host = mockHost({
+      requests: { 'review.status': () => ({ ...status, scanning: false, auto: false, error: '' }) },
+      results: { 'files.saveAs': { status: 'saved' } },
+    })
+    const view = await mount(panel, { host })
+    await view.select({ label: 'Review view' }, 'cleanup')
+    await assert.rejects(view.press({ text: 'Export JSON' }), /disabled/)
+    assert.equal(host.callsOf('files.saveAs').length, 0, label)
+    await view.unmount()
+  }
+})
+
+test('a worker update with a newer scan clears the out-of-date state', async () => {
+  const at = (generation: number) => ({ rows: [row], base: 'refs/remotes/origin/main', baseHead: row.head,
+    scannedAt: new Date().toISOString(), message: '', generation })
+  const host = mockHost({ requests: {
+    'review.status': () => ({ review: at(1), generation: 2, scanning: false, auto: true, error: '' }),
+  } })
+  const view = await mount(panel, { host })
+  assert.match(JSON.stringify(view.tree()), /Scan out of date/)
+  await view.post('review.updated', { review: at(2), generation: 2, scanning: false, auto: true, error: '' })
+  assert.equal(/Scan out of date/.test(JSON.stringify(view.tree())), false)
+  await view.unmount()
+})
+
+test('with automatic mode on and the last scan failed, events wait for the backoff while Try again still scans', async () => {
+  let scans = 0
+  const host = mockHost({
+    storage: { auto: true },
+    requests: { 'review.scan': () => { scans++; throw new Error('Git inventory could not be read.') } },
+    results: { 'events.subscribe': { ok: true } },
+  })
+  const view = await mount(panel, { host })
+  const context = (workspaceId: string) => ({ context: { workspaceId, branch: row.branch, displayName: row.name, terminals: [] } })
+  assert.equal(scans, 1)
+  await view.emit('workspace.changed', context('first'))
+  await view.emit('workspace.changed', context('second'))
+  await view.emit('workspace.changed', context('third'))
+  assert.equal(scans, 1, 'no event-driven scan during the backoff')
+  await view.press({ text: 'Try again' })
+  assert.equal(scans, 2, 'a manual retry always scans')
   await view.unmount()
 })

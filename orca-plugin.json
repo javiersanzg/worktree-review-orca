@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "worktree-review",
   "name": "Worktree Review",
-  "version": "0.4.0",
-  "description": "Review Git worktrees, Orca activity and test receipts. Export Markdown and automation-ready cleanup plans.",
+  "version": "0.6.1",
+  "description": "Review every Git worktree, Orca activity and test receipts, and ask your preferred agent for cleanup suggestions. Optional automatic mode keeps a status bar summary current. The plugin never removes anything.",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.301"
@@ -20,6 +20,89 @@
         "entry": "src/panel.tsx",
         "ui": "components"
       }
+    ],
+    "commands": [
+      {
+        "id": "rescan",
+        "title": "Worktree Review: Rescan worktrees",
+        "when": "global"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      },
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "review-status",
+        "text": "Review: auto off",
+        "icon": "branch",
+        "tone": "neutral",
+        "tooltip": "Worktree Review · press to rescan. It never removes anything.",
+        "command": "rescan"
+      }
+    ],
+    "settings": [
+      {
+        "key": "suggestionAgent",
+        "title": "Suggestions agent",
+        "description": "The agent Worktree Review starts when you ask for suggestions.",
+        "type": "string",
+        "default": "claude",
+        "enum": [
+          "claude",
+          "codex",
+          "gemini",
+          "copilot",
+          "cursor",
+          "opencode",
+          "antigravity",
+          "qwen-code",
+          "kimi",
+          "droid",
+          "grok",
+          "devin",
+          "kiro",
+          "codebuddy",
+          "qoder",
+          "pi"
+        ],
+        "enumLabels": [
+          "Claude Code",
+          "Codex",
+          "Gemini CLI",
+          "GitHub Copilot",
+          "Cursor",
+          "OpenCode",
+          "Antigravity",
+          "Qwen Code",
+          "Kimi",
+          "Droid",
+          "Grok",
+          "Devin",
+          "Kiro",
+          "CodeBuddy",
+          "Qoder",
+          "Pi"
+        ]
+      },
+      {
+        "key": "suggestionPrompt",
+        "title": "Suggestions prompt",
+        "description": "What the agent is asked before the review brief. Leave empty to use the default prompt.",
+        "type": "string",
+        "default": "",
+        "multiline": true,
+        "maxLength": 1500,
+        "placeholder": "Empty: the default prompt, which only suggests and changes nothing."
+      }
     ]
   },
   "capabilities": [
@@ -27,7 +110,16 @@
       "kind": "workspace:read"
     },
     {
+      "kind": "workspace:write"
+    },
+    {
       "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "agent:launch"
     }
   ],
   "cover": {

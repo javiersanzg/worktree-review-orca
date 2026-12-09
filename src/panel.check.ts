@@ -29,6 +29,12 @@ export default defineCheck({
   triage: { requests: { 'review.scan': () => review(rows) } },
   clear: { requests: { 'review.scan': () => review([rows[0], rows[3]]) } },
   empty: { requests: { 'review.scan': () => review([]) } },
+  suggested: {
+    settings: { suggestionAgent: 'codex', suggestionPrompt: 'List the risky worktrees first.' },
+    storage: { 'suggestions.last': { agent: 'codex', workspaceId: 'ws-3', workspaceName: 'search-filters',
+      terminalId: 'term-1', launchedAt: new Date().toISOString(), worktrees: rows.length, defaultPrompt: false } },
+    requests: { 'review.scan': () => review(rows) },
+  },
   error: { requests: { 'review.scan': () => { throw new Error('Git inventory could not be read.') } } },
   stale: {
     requests: { 'review.scan': () => review(rows) },
