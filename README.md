@@ -16,12 +16,16 @@ Open a local Git workspace, then open the **Worktree Review** sidebar. Use **Ref
 
 ## Review and prepare a cleanup plan
 
+The first view answers three questions. The heading says how many worktrees need attention. **Start here** names the most urgent one, why it is blocked and what to do next. The list below groups every worktree by status. Use **Show** to narrow by status and **Scope** to switch between worktrees open in Orca and every Git worktree. The panel says how many Git worktrees the Orca scope hides.
+
+Select a worktree to read its blockers first, then the evidence behind them, then the next step and its actions. Use the arrow beside the position counter to move to the next worktree in the current list.
+
 - **Hold** flags local changes, a Git operation, ignored artifacts or activity that needs checking.
 - **Review** flags an unproven integration or missing, stale or incomplete test evidence.
 - **Candidate** means the last scan found a clean, integrated checkout, explicit inactivity in Orca and a matching test receipt.
 - **Protected** covers the primary checkout and the base branch.
 
-The **Cleanup plan** lists candidates and lets you save a Markdown review for your team's cleanup process. The panel leaves worktrees and branches in place. Re-check the current state and confirm the owner has released a checkout before removing it.
+The **Cleanup plan** lists candidates and lets you save a Markdown review for your team's cleanup process. Without candidates, it says how many worktrees are on hold or waiting for review. When Orca changes after a scan, the panel marks it out of date and disables export and receipt import until you refresh. The panel leaves worktrees and branches in place. Re-check the current state and confirm the owner has released a checkout before removing it.
 
 ### Record a test
 

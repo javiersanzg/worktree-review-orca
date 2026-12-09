@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "worktree-review",
   "name": "Worktree Review",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Review Git worktrees, Orca activity and test receipts. Export Markdown and automation-ready cleanup plans.",
   "license": "MIT",
   "engines": {
