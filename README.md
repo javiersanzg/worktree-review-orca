@@ -78,6 +78,29 @@ Orca asks you to approve the plugin's permissions: reading workspaces, opening w
 
 The comparison uses the locally available default branch from origin, then origin/main, then local main. Override it with an explicit branch ref, such as `refs/remotes/origin/release`, in the Git config key `worktree-review.base`. The plugin does not fetch or query GitHub. It covers local worktrees and treats Orca activity it cannot establish as unverified. External processes and the semantic quality of test coverage require review by the checkout owner.
 
+## How it works
+
+```mermaid
+flowchart LR
+    G[Git worktrees<br/>read-only commands] --> W[Worker<br/>src/worker.ts]
+    O[Orca activity] --> W
+    R[Test receipt<br/>verify.mjs] --> W
+    W --> V[Verdict<br/>src/review.ts]
+    V --> P[Sidebar panel]
+    V --> B[Status bar]
+    P -- only when you press Ask --> A[Your coding agent]
+    P -- export --> C[Cleanup plan<br/>check-plan.mjs]
+```
+
+1. **The worker scans.** It lists the worktrees and reads the state of each one with a fixed list of Git subcommands. A command that is not on the list is not run.
+2. **Rules decide, not a model.** One function takes the facts of a worktree and returns its status with the reasons. A fact that could not be read counts as a blocker, never as a pass.
+3. **A test counts only for its commit.** The receipt keeps the commit it checked. Another commit or a local change makes it stale.
+4. **The agent is optional.** It receives the finished review as text and gives an opinion. It does not change the status.
+
+## Built with
+
+TypeScript on the Orca plugin API: a worker for Git and Orca, and a panel made with Orca's own components. The two command-line tools, `verify.mjs` and `check-plan.mjs`, use only Node.js. There are no package dependencies to install.
+
 ## Development
 
 ```sh
