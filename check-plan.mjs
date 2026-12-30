@@ -102,7 +102,9 @@ function validateCandidate(cwd, plan, primaryBranch, baseBranch, matches, candid
     '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=none').split('\0').filter(Boolean)
   if (status.some(entry => !entry.startsWith('!! '))) return 'LOCAL_CHANGES'
   if (status.length > 0) return 'IGNORED_ARTIFACTS'
-  if (git(row.path, 'ls-files', '--stage', '-z').split('\0').some(entry => entry.startsWith('160000 '))) {
+  const files = git(row.path, 'ls-files', '-v', '--stage', '-z').split('\0')
+  if (files.some(entry => /^[a-zS] /.test(entry))) return 'INDEX_UNVERIFIED'
+  if (files.some(entry => entry.startsWith('H 160000 '))) {
     return 'SUBMODULES_REQUIRE_REVIEW'
   }
   return null

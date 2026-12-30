@@ -13,6 +13,7 @@ for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE
 /** The only Git subcommands the scanner may run. None of them writes to a repository. */
 export const readOnlyGit: Readonly<Record<string, (args: string[]) => boolean>> = {
   'worktree': args => args[1] === 'list',
+  'ls-files': args => args.join(' ') === 'ls-files -v -z',
   'status': () => true,
   'rev-parse': () => true,
   'rev-list': () => true,
@@ -76,9 +77,13 @@ export function workingStatus(raw: string | null): { dirty: boolean | null; igno
   }
 }
 
-function readStatus(path: string) {
-  return git(path, 'status', '--porcelain=v1', '-z', '--no-renames',
+async function readStatus(path: string) {
+  const status = await git(path, 'status', '--porcelain=v1', '-z', '--no-renames',
     '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=none')
+  if (status !== '') return status
+  // Lowercase tags mean assume-unchanged, S means skip-worktree.
+  const files = await git(path, 'ls-files', '-v', '-z')
+  return files === null || /(?:^|\0)[a-zS] /.test(files) ? null : status
 }
 
 const operationFiles = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_START',
@@ -318,6 +323,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const finalLocal = workspaceByPath(finalInventory.workspaces)
     const finalEntries = new Map(registrations(finalRaw ?? '').map(item => [pathKey(item.path), item]))
     const baseChanged = base !== null && finalBase?.trim() !== baseHead
+    const inventoryChanged = raw !== finalRaw
     const rows = initialRows.map(initial => {
       const key = pathKey(initial.path)
       const final = finalEntries.get(key)
@@ -339,11 +345,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     fingerprint = activityFingerprint(finalInventory.workspaces)
     const messages = [
       incomplete && 'Orca inventory was partial. Unknown activity stays unverified.',
-      (baseChanged || finalRaw === null) && 'Git changed during the scan. Refresh before deciding.',
+      (baseChanged || inventoryChanged) && 'Git changed during the scan. Refresh before deciding.',
       !base && 'Base branch unavailable. Use an exact branch ref such as refs/remotes/origin/main.',
     ].filter(Boolean)
     return { rows, base: base?.name ?? null, baseHead, scannedAt, generation: startedAt,
-      partial: incomplete || baseChanged || finalRaw === null, message: messages.join(' ') }
+      partial: incomplete || baseChanged || inventoryChanged, message: messages.join(' ') }
   }
 
   /** One scan at a time: a second caller waits for the scan already running. */
@@ -359,6 +365,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         return review
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error)
+        generation += 1
         failures += 1
         throw error
       } finally {

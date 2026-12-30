@@ -44,6 +44,18 @@ test('portable verifier leaves Git untouched and refuses unsafe worktree plans',
     assert.equal(git(repo, 'worktree', 'list', '--porcelain'), before)
     assert.equal(git(repo, 'rev-parse', 'refs/heads/feature'), head)
 
+    git(linked, 'update-index', '--skip-worktree', '.gitignore')
+    writeFileSync(join(linked, '.gitignore'), 'local edits\n')
+    const recorder = fileURLToPath(new URL('../verify.mjs', import.meta.url))
+    const result = spawnSync(process.execPath, [recorder, '--', process.execPath, '-e', ''], {
+      cwd: linked, encoding: 'utf8',
+    })
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stderr, /local changes/)
+    assert.equal(check(plan, false).results[0].reason, 'INDEX_UNVERIFIED')
+    git(linked, 'update-index', '--no-skip-worktree', '.gitignore')
+    git(linked, 'restore', '.gitignore')
+
     const ignored = join(linked, 'cache.bin')
     writeFileSync(ignored, 'keep')
     assert.equal(check(plan, false).results[0].reason, 'IGNORED_ARTIFACTS')

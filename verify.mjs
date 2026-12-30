@@ -15,7 +15,8 @@ function git(cwd, ...args) {
 function snapshot(workspace) {
   return {
     head: git(workspace, 'rev-parse', '--verify', 'HEAD').trim(),
-    clean: git(workspace, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=none') === '',
+    clean: git(workspace, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=none') === '' &&
+      !/(?:^|\0)[a-zS] /.test(git(workspace, 'ls-files', '-v', '-z')),
   }
 }
 
@@ -48,7 +49,7 @@ function main() {
   if (separator !== '--' || !command) throw new Error('Usage: node verify.mjs -- executable [arguments...]')
   const label = command.split(/[\\/]/).at(-1)
   if (!label || label.length > 512 || /[\r\n]/.test(label)) throw new Error('Invalid executable name.')
-  const workspace = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel').trim())
+  const workspace = realpathSync(git(process.cwd(), 'rev-parse', '--show-toplevel').replace(/\n$/, ''))
   const before = snapshot(workspace)
   if (!before.clean) throw new Error('Commit or set aside local changes before recording tests.')
   const run = process.platform === 'win32' ? windowsInvocation(command, args) : { file: command, args }

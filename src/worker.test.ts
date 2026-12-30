@@ -94,6 +94,11 @@ test('real linked worktree blocks on ignored files, Git operation and invalid ba
     assert.equal((await inspect()).verdict, 'review')
     await view.request('review.receipt', { raw: JSON.stringify({ ...receipt, workspace: path, head: sha }) })
     assert.equal((await inspect()).verdict, 'ready')
+    git(path, 'update-index', '--assume-unchanged', '.gitignore')
+    writeFileSync(join(path, '.gitignore'), 'local edits\n')
+    assert.equal((await inspect()).verdict, 'attention')
+    git(path, 'update-index', '--no-assume-unchanged', '.gitignore')
+    git(path, 'restore', '.gitignore')
     simulateNewTerminal = true
     const newTerminal = await inspect()
     assert.equal(newTerminal.activity, 'active')

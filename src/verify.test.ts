@@ -31,6 +31,21 @@ test('on Windows a .cmd such as npm runs through cmd.exe, and an argument cannot
   }
 })
 
+if (process.platform !== 'win32') test('the recorder preserves trailing spaces in the repository path', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'worktree-review-verify-'))
+  try {
+    const repo = join(tmp, 'repo ')
+    execFileSync('git', ['init', '-q', repo])
+    execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+      'commit', '--allow-empty', '-qm', 'Fixture'])
+    const result = spawnSync(process.execPath, [script, '--', process.execPath, '-e', ''], {
+      cwd: repo, encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(JSON.parse(result.stdout).workspace.endsWith('repo '))
+  } finally { rmSync(tmp, { recursive: true, force: true }) }
+})
+
 if (process.platform === 'win32') test('verify.mjs records a passing .cmd check end to end on Windows', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'worktree-review-verify-'))
   try {

@@ -132,6 +132,49 @@ test('automatic mode on: a workspace event rescans once after the debounce, with
   }
 })
 
+test('a failed refresh invalidates the previous review', async () => {
+  const { tmp, inventory } = fixture()
+  let fail = false
+  const host = mockHost({ results: {
+    'workspace.readContext': context('linked').context,
+    'workspace.list': () => {
+      if (fail) throw new Error('Inventory unavailable')
+      return inventory
+    },
+  } })
+  const view = await mountWorker(worker, { host })
+  try {
+    const review = await view.request('review.scan')
+    fail = true
+    await assert.rejects(view.request('review.scan'), /Inventory unavailable/)
+    assert.ok((await view.request('review.status')).generation > review.generation)
+  } finally {
+    await view.deactivate()
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('a new Git worktree during a scan makes the inventory partial', async () => {
+  const { tmp, inventory } = fixture()
+  const host = mockHost({ results: {
+    'workspace.readContext': context('linked').context, 'workspace.list': inventory,
+  } })
+  const view = await mountWorker(worker, { host })
+  let lists = 0
+  worker.auditGit(args => {
+    if (args[0] === 'worktree' && ++lists === 2) {
+      execFileSync('git', ['-C', tmp, 'worktree', 'add', '-q', '--detach', join(tmp, 'extra')])
+    }
+  })
+  try {
+    assert.equal((await view.request('review.scan')).partial, true)
+  } finally {
+    worker.auditGit(null)
+    await view.deactivate()
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 test('a scan that fails shows an error in the status bar, never a stale green', async () => {
   const host = mockHost({ results: {
     'workspace.readContext': { workspaceId: 'gone', branch: 'x', displayName: 'x', terminals: [] },
